@@ -1,0 +1,20 @@
+{
+  "cutoff": 0.5831787279249063,
+  "features": [
+    "height",
+    "mass_score",
+    "isotope_corr_m1",
+    "isotope_corr_m2",
+    "isotope_corr_m3",
+    "isotope_ratio_quality",
+    "isotope_apex_quality",
+    "centroid_spacing_quality",
+    "pre_isotope_ratio",
+    "pre_isotope_corr",
+    "peak_purity",
+    "support_scans",
+    "peak_width_min"
+  ],
+  "positive_candidate_rows": 96,
+  "candidate_rows": 1154
+}

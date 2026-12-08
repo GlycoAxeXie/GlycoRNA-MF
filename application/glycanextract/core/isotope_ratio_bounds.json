@@ -1,0 +1,110 @@
+{
+  "Glycan": {
+    "1": {
+      "1": {
+        "min": 0.29343696537124064,
+        "max": 12.279885632546563,
+        "n": 17,
+        "parent_ratio": "M_over_M1",
+        "source": "A549",
+        "expansion_factor": 4,
+        "quantiles": [
+          0.01,
+          0.99
+        ]
+      },
+      "2": {
+        "min": 0.37706693266637425,
+        "max": 15.142323134397508,
+        "n": 16,
+        "parent_ratio": "M1_over_M2",
+        "source": "A549",
+        "expansion_factor": 4,
+        "quantiles": [
+          0.01,
+          0.99
+        ]
+      }
+    },
+    "2": {
+      "1": {
+        "min": 0.1909370938622287,
+        "max": 10.318802980208998,
+        "n": 115,
+        "parent_ratio": "M_over_M1",
+        "source": "A549",
+        "expansion_factor": 4,
+        "quantiles": [
+          0.01,
+          0.99
+        ]
+      },
+      "2": {
+        "min": 0.2756025358665902,
+        "max": 10.085991950303193,
+        "n": 107,
+        "parent_ratio": "M1_over_M2",
+        "source": "A549",
+        "expansion_factor": 4,
+        "quantiles": [
+          0.01,
+          0.99
+        ]
+      }
+    },
+    "3": {
+      "1": {
+        "min": 0.15427906226812557,
+        "max": 6.917992127794399,
+        "n": 43,
+        "parent_ratio": "M_over_M1",
+        "source": "A549",
+        "expansion_factor": 4,
+        "quantiles": [
+          0.01,
+          0.99
+        ]
+      },
+      "2": {
+        "min": 0.21029785840216633,
+        "max": 8.981987524425467,
+        "n": 41,
+        "parent_ratio": "M1_over_M2",
+        "source": "A549",
+        "expansion_factor": 4,
+        "quantiles": [
+          0.01,
+          0.99
+        ]
+      }
+    }
+  },
+  "RNA": {
+    "1": {
+      "1": {
+        "min": 0.7595812807881773,
+        "max": 71.19813953488372,
+        "n": 23,
+        "parent_ratio": "M_over_M1",
+        "source": "RNA-PGC1",
+        "expansion_factor": 4,
+        "quantiles": [
+          0.01,
+          0.99
+        ]
+      },
+      "2": {
+        "min": 0.1007451923076923,
+        "max": 43.662721893491124,
+        "n": 16,
+        "parent_ratio": "M1_over_M2",
+        "source": "RNA-PGC1",
+        "expansion_factor": 4,
+        "quantiles": [
+          0.01,
+          0.99
+        ]
+      }
+    }
+  }
+}
