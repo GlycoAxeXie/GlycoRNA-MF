@@ -1,7 +1,7 @@
 from glycanextract.core.resources import default_rna_library
+from glycanextract.core.candidate_io import read_candidates
 """Nonblocking result loading, bounded sequential batch input and combined export."""
 from pathlib import Path
-from glycanextract.core.candidate_io import read_candidates
 import json,sys
 import pandas as pd
 from PySide6 import QtCore,QtWidgets
@@ -9,10 +9,10 @@ from PySide6 import QtCore,QtWidgets
 class ResultLoader(QtCore.QThread):
     ready=QtCore.Signal(object)
     failed=QtCore.Signal(str)
-    def __init__(self,path,parent=None):super().__init__(parent);self.path=path
+    def __init__(self,path,parent=None,mode='Glycan'):super().__init__(parent);self.path=path;self.mode=mode
     def run(self):
         try:
-            df=read_candidates(self.path).sort_values('rt').reset_index(drop=True)
+            df=read_candidates(self.path,self.mode,include_baseline=True).sort_values('rt').reset_index(drop=True)
             if 'instrument_mode' in df and df.instrument_mode.eq('RNA').all():
                 from glycanextract.core.rna_feature_identity import consolidate_rna_quant_features
                 df=consolidate_rna_quant_features(df).reset_index(drop=True)
@@ -31,6 +31,7 @@ class BatchUIMixin:
         self._results_only_toggle.setChecked(False)
         self._results_only_toggle.setToolTip(self._t('Does not change detection, MS2 extraction, score, or quantitation. Only disables automatic GUI results/spectrum loading.', '不改变峰检测、MS2 提取、评分和定量，仅跳过自动加载大量候选和谱图。'))
         self._batch_status_label=QtWidgets.QLabel('')
+        self._batch_status_label.setTextFormat(QtCore.Qt.PlainText)
         self._batch_status_label.setWordWrap(True)
         layout=self.table.parentWidget().layout()
         controls=QtWidgets.QWidget();bar=QtWidgets.QHBoxLayout(controls);bar.setContentsMargins(3,2,3,2)
@@ -103,21 +104,26 @@ class BatchUIMixin:
             self._sample_selector.blockSignals(False);self._sample_selector.show();self._view_selected_sample.show()
             failures = result.get('errors', [])
             succeeded = len(result['records'])
-            failed = len(failures)
-            total = succeeded + failed
-            summary = self._t(
-                f'{total} files: {succeeded} succeeded, {failed} failed.',
-                f'共 {total} 个文件，成功 {succeeded} 个，失败 {failed} 个。')
-            details = [summary,
-                       self._t('Combined results: ', '合并结果：') + result['combined_csv'],
-                       self._t('Combined abundance: ', '合并丰度：') + result['abundance_csv']]
-            if result.get('status_csv'):
-                details.append(self._t('Sample status: ', '样本状态：') + result['status_csv'])
+            if failures:
+                summary = self._t(
+                    f'Partial batch: {succeeded} succeeded, {len(failures)} failed. Combined tables include successful samples only.',
+                    f'批处理部分成功：{succeeded} 个成功，{len(failures)} 个失败。合并表仅包含成功样本。')
+            else:
+                summary = self._t(f'Batch complete: all {succeeded} samples succeeded.',
+                                  f'批处理完成：全部 {succeeded} 个样本成功。')
+            details = [summary]
             for failure in failures:
-                details.append(f"{Path(failure['input']).name} — {failure['error']}")
-            self._batch_status_label.setTextFormat(QtCore.Qt.PlainText)
+                sample = failure.get('sample') or Path(failure['input']).name
+                reason = failure['error'].strip().splitlines()
+                details.append(f"{sample} — {reason[-1] if reason else self._t('Worker failed', '任务失败')}")
+            details.extend([self._t('Combined results: ', '合并结果：') + result['combined_csv'],
+                            self._t('Combined abundance: ', '合并丰度：') + result['abundance_csv']])
+            if result.get('status_csv'):
+                details.append(self._t('Sample status: ', '逐样本状态：') + result['status_csv'])
             self._batch_status_label.setText('\n'.join(details))
             self.statusBar().showMessage(summary)
+            # Results-only is the default. The optional view mode restores the
+            # historical behavior of opening the first sample after completion.
             if not self._pending_config.get('results_only',True):
                 self._batch_sample_chosen(0)
             return
@@ -138,7 +144,7 @@ class BatchUIMixin:
         self._loader_generation+=1;generation=self._loader_generation;self._loading_results=True
         self._set_inline_busy(True);self.run_action.setEnabled(False);self.open_action.setEnabled(False);self._sample_selector.setEnabled(False);self.cancel_action.setEnabled(False)
         self.statusBar().showMessage('Loading results in background…')
-        thread=ResultLoader(result['csv'],self);self._load_threads.append(thread)
+        thread=ResultLoader(result['csv'],self,cfg['method'].get('extraction_mode_type','Glycan'));self._load_threads.append(thread)
         def ready(df):
             if generation!=self._loader_generation:return
             self._prefetched_df=df;self._pending_config=cfg

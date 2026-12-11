@@ -1,10 +1,14 @@
 """One exact score comparison for GUI, batch, and Final exports."""
 import pandas as pd
+import numpy as np
 
 
-def score_mask(values, threshold, operator):
+def score_mask(values, threshold, operator, *, glycan=False):
     scores = pd.to_numeric(values, errors='coerce')
     cutoff = float(threshold)
+    if glycan:
+        scores = scores.round(2)
+        cutoff = np.round(cutoff, 2)
     comparisons = {
         '>': scores > cutoff,
         '>=': scores >= cutoff,
@@ -18,31 +22,13 @@ def score_mask(values, threshold, operator):
     return comparisons[operator] & scores.notna()
 
 
-def selected_candidate_mask(candidates, threshold, operator):
-    """Preserve explicitly requested features alongside the score selection."""
-    selected = score_mask(candidates['score'], threshold, operator)
-    if 'additional_request' in candidates:
-        selected |= candidates['additional_request'].fillna(False).astype(bool)
-    return selected
-
-
-def verify_scores(values, threshold, operator):
-    mask = score_mask(values, threshold, operator)
+def verify_scores(values, threshold, operator, *, glycan=False):
+    mask = score_mask(values, threshold, operator, glycan=glycan)
     if not bool(mask.all()):
         raise ValueError(f'Export contains records outside Score {operator} {threshold}; export stopped.')
 
 
-def verify_export_scores(table, candidates, threshold, operator):
-    """Check exported feature IDs against the unrounded scores used for selection."""
-    if table.empty:
-        return
-    status = table.get('Detection Status', pd.Series('', index=table.index))
-    ids = table.loc[status.fillna('').eq(''), 'Feature #']
-    raw_scores = candidates.set_index('feature_id')['score']
-    verify_scores(raw_scores.loc[ids], threshold, operator)
-
-
-def filter_features(pool, status_index=3, search='', rules=(), ms2_status=None):
+def filter_features(pool, status_index=3, search='', rules=(), ms2_status=None, *, glycan=False):
     """Apply the same candidate-level filters before GUI and batch exports."""
     sub = pool
     if status_index < 3 and 'acceptance_status' in sub:
@@ -64,6 +50,14 @@ def filter_features(pool, status_index=3, search='', rules=(), ms2_status=None):
         if key not in sub:
             continue
         series = sub[key]
+        if glycan and key in ('quant_rt_start', 'quant_rt_end'):
+            from glycanextract.core.result_metrics import glycan_integration_bounds
+            start, end = glycan_integration_bounds(sub)
+            series = start if key == 'quant_rt_start' else end
+        is_glycan_score = glycan and key == 'score'
+        if is_glycan_score and operator in ('contains', 'text=', 'text!='):
+            series = pd.to_numeric(series, errors='coerce').round(2).map(
+                lambda v: f'{v:.2f}' if pd.notna(v) else '')
         if operator=='contains':
             mask = series.astype(str).str.contains(value, case=False, regex=False, na=False)
         elif operator in ('text=','text!='):
@@ -72,6 +66,6 @@ def filter_features(pool, status_index=3, search='', rules=(), ms2_status=None):
                 mask = ~mask
         else:
             numbers = pd.to_numeric(series, errors='coerce')
-            mask = score_mask(numbers, float(value), operator)
+            mask = score_mask(numbers, float(value), operator, glycan=is_glycan_score)
         sub = sub.loc[mask]
     return sub

@@ -754,11 +754,33 @@ def analyze(mzml_path, library_path, ppm=10.0, charges=(1,2,3), min_height=0,
                         int(p),M,I1,I2,obs,obs1,obs2,theory,target,sp,
                         spacing_tolerance_mz,spacing_tolerance_ppm)
                 if glycan_m_minus1_guard:
-                    if not glycan_admission[0]:
-                        admissible,reason=False,glycan_admission[1]
-                    elif admissible:
+                    if not glycan_admission[0] or not admissible:
+                        from .glycan_ms1_evidence import coherent_peak_support
+                        def has_alternative_charge(indices, mono):
+                            if 2 * z not in charges:
+                                return False
+                            evidence = np.zeros(len(indices), dtype=int)
+                            for offset in (.5, 1.5):
+                                for j, index in enumerate(indices):
+                                    _, mz, intensity = scans[index]
+                                    value, _ = extract_window(
+                                        mz, intensity, target + offset * sp, ppm, extraction_mode)
+                                    evidence[j] += value > .10 * mono[j]
+                            return np.count_nonzero(evidence == 2) >= 2
+                        informative=glycan_admission[2]
+                        coherent = coherent_peak_support(
+                            rt,M,I1,I2,Im1,obs,obs1,obs2,theory,target,sp,a,b-1,dt,
+                            spacing_tolerance_mz,spacing_tolerance_ppm,has_alternative_charge)
+                        if coherent:
+                            reason,informative=coherent
+                            glycan_admission=(True,reason,informative,glycan_admission[3])
+                            admissible=evidence_pass=True
+                        elif not glycan_admission[0]:
+                            admissible,reason=False,glycan_admission[1]
+                            informative=glycan_admission[2]
+                    else:
                         reason=glycan_admission[1]
-                    informative=glycan_admission[2]
+                        informative=glycan_admission[2]
                 if apply_monoisotopic_guard:
                     raw_apex=left+int(np.argmax(M[left:right+1]))
                     if M[raw_apex]<=0:
@@ -827,7 +849,15 @@ def analyze(mzml_path, library_path, ppm=10.0, charges=(1,2,3), min_height=0,
         competition_method=dict(method or {})
         if not apply_monoisotopic_guard:
             competition_method['m_minus1_enabled']=False
-        evidence=assess(records,rt,scans,'Glycan',ppm,competition_method,profile_source(mzml_path))
+        profile=profile_source(mzml_path)
+        evidence=assess(records,rt,scans,'Glycan',ppm,competition_method,profile)
+        if glycan_m_minus1_guard:
+            from .glycan_ms1_evidence import conflicting_bridged_features
+            conflicts=conflicting_bridged_features(out,evidence)
+            if conflicts:
+                out=[candidate for i,candidate in enumerate(out) if i not in conflicts]
+                records=[record for i,record in enumerate(records) if i not in conflicts]
+                evidence=assess(records,rt,scans,'Glycan',ppm,competition_method,profile)
         write_audit(records,evidence,'Glycan')
         for a,extra in zip(out,evidence):
             for key,value in extra.items():setattr(a,key,value)
@@ -950,7 +980,13 @@ def apply_unified_scores(cands, *, cutoff=80.0, model_cutoff=0.5):
         # Competition/alias ambiguity is expressed as a score penalty rather
         # than a second hidden user-selectable filtering threshold.
         # Competition is reported as evidence metadata; no hidden 79-point cap.
-        a.acceptance_status='Accepted' if a.score>=cutoff else 'Review'
+        from .glycan_ms1_evidence import PEAK_SUPPORT_REASONS, WEAK_PEAK_SUPPORT
+        needs_isotope_review = (
+            a.ms1_admission_reason == WEAK_PEAK_SUPPORT
+            or (a.ms1_admission_reason in PEAK_SUPPORT_REASONS
+                and a.near_mass_exclude_ions != '[]')
+        )
+        a.acceptance_status='Accepted' if a.score>=cutoff and not needs_isotope_review else 'Review'
         if a.ms1_admission_reason:
             a.confidence=('High' if a.score>=80 and a.strict_ms1_evidence_pass
                           else 'Medium' if a.acceptance_status=='Accepted' else 'Low')

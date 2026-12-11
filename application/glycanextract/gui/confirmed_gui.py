@@ -35,13 +35,14 @@ class ValueFilterDialog(QtWidgets.QDialog):
         buttons.addWidget(self.all_button);buttons.addWidget(self.none_button);layout.addLayout(buttons)
         self.values=QtWidgets.QListWidget();layout.addWidget(self.values)
         for value in dict.fromkeys(map(text_value,values)):
-            item=QtWidgets.QListWidgetItem(value or t('(Blank)','（空白）'));item.setData(QtCore.Qt.UserRole,value);item.setFlags(item.flags()|QtCore.Qt.ItemIsUserCheckable);item.setCheckState(QtCore.Qt.Checked if selected is None or value in selected else QtCore.Qt.Unchecked);self.values.addItem(item)
+            label = f'{float(value):.2f}' if title == 'Glycan Score' and value else value
+            item=QtWidgets.QListWidgetItem(label or t('(Blank)','（空白）'));item.setData(QtCore.Qt.UserRole,value);item.setFlags(item.flags()|QtCore.Qt.ItemIsUserCheckable);item.setCheckState(QtCore.Qt.Checked if selected is None or value in selected else QtCore.Qt.Unchecked);self.values.addItem(item)
         self.search.textChanged.connect(self._search)
         self.all_button.clicked.connect(lambda:self._select(QtCore.Qt.Checked));self.none_button.clicked.connect(lambda:self._select(QtCore.Qt.Unchecked))
         self.buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel);self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setText(t('Apply','应用'));self.buttons.button(QtWidgets.QDialogButtonBox.Cancel).setText(t('Cancel','取消'));self.buttons.accepted.connect(self.accept);self.buttons.rejected.connect(self.reject);layout.addWidget(self.buttons)
     def _search(self,query):
         for i in range(self.values.count()):
-            item=self.values.item(i);item.setHidden(query.casefold() not in item.data(QtCore.Qt.UserRole).casefold())
+            item=self.values.item(i);item.setHidden(query.casefold() not in item.text().casefold())
     def _select(self,state):
         for i in range(self.values.count()):
             item=self.values.item(i)
@@ -691,9 +692,13 @@ class ConfirmedGUIMixin:
     def _export_results_csv(self):self._export_confirmed('csv')
     def _export_results_xlsx(self):self._export_confirmed('xlsx')
     def _export_confirmed(self,kind):
-        out=self._export_source(verify=True)
+        out=self._export_source()
         if out.empty:
             QtWidgets.QMessageBox.information(self,self._t('Export','导出'),self._t('No analysis results are available.','当前没有分析结果。'));return
+        from .score_selection import verify_scores
+        score_column='MS1 Score' if 'MS1 Score' in out else 'RNA Score' if 'RNA Score' in out else 'Glycan Score'
+        verify_scores(out.loc[out.get('Detection Status',pd.Series('',index=out.index)).fillna('').eq(''),score_column],
+                      self.score_filter.value(),self.method.get('score_operator','>'),glycan=score_column=='Glycan Score')
         cols=self._choose_export_columns(out)
         if cols is None:return
         path,_=QtWidgets.QFileDialog.getSaveFileName(self,self._t('Export results','导出结果'),'GlycoRNA-EX_Final.'+kind,'Excel (*.xlsx)' if kind=='xlsx' else 'CSV (*.csv)')
@@ -725,18 +730,17 @@ class ConfirmedGUIMixin:
         else:write_abundance_csv(abundance,apath)
         self.statusBar().showMessage(self._t('Results and abundance exported: ','结果及丰度已导出：')+str(path))
 
-    def _export_source(self,apply_column_filters=True,verify=False):
-        from .score_selection import verify_export_scores
+    def _export_source(self,apply_column_filters=True):
         if not self._batch_result:
-            pool=self._filtered_results()
-            if verify:
-                verify_export_scores(self._final_view,pool,self.score_filter.value(),self.method.get('score_operator','>'))
+            self._filtered_results()
             return self._final_view.copy()
         frames=[]
         for record in self._batch_result['records']:
-            src=read_candidates(record['csv'])
-            from .score_selection import selected_candidate_mask
-            selected = selected_candidate_mask(src, self.score_filter.value(), self.method.get('score_operator', '>'))
+            mode=self._batch_method.get('extraction_mode_type','Glycan')
+            src=read_candidates(record['csv'],mode)
+            from .score_selection import score_mask
+            selected=score_mask(src.score,self.score_filter.value(),self.method.get('score_operator','>'),glycan=mode=='Glycan')
+            if 'additional_request' in src:selected|=src.additional_request.fillna(False).astype(bool)
             src=self._height_filtered_pool(src.loc[selected].copy())
             for metric in ('height','volume','peak_area'):
                 src['_display_'+metric]=self._metric_values(src,metric)
@@ -753,10 +757,7 @@ class ConfirmedGUIMixin:
                 if key in table:table=table[table[key].map(text_value).isin(choices)]
             if table.empty:continue
             src=src.drop_duplicates('feature_id').set_index('feature_id',drop=False).loc[table['Feature #'].tolist()].reset_index(drop=True)
-            final=self._make_final(src,record['sample'],self._batch_library)
-            if verify:
-                verify_export_scores(final,src,self.score_filter.value(),self.method.get('score_operator','>'))
-            frames.append(final)
+            frames.append(self._make_final(src,record['sample'],self._batch_library))
         return pd.concat(frames,ignore_index=True) if frames else pd.DataFrame()
 
     def _abundance_for_export(self,out,library):
@@ -814,12 +815,6 @@ class ConfirmedGUIMixin:
         if path:exchange(native,kind).to_csv(path,index=False,encoding='utf-8-sig')
 
     def _run_input_queue(self):
-        self._commit_analysis_settings()
-        self._column_filters = {}
-        self._extra_columns = []
-        return super()._run_input_queue()
-
-    def _commit_analysis_settings(self):
         # Commit spin-box editor text before copying settings into the job.
         # With keyboardTracking=False, visible '30' can still have value 20.
         # Commit atomically: valueChanged otherwise refreshes the form and
@@ -845,9 +840,12 @@ class ConfirmedGUIMixin:
         self.method.update(pending)
         self.method['ms2_mode']=acquisition
         self.method['charges']=list(range(1,int(self.method['max_charge'])+1))
-        self.method['ppm']=float(self.method['ms1_mass_error_ppm']);self.method['ms2_precursor_ppm']=float(self.method['ms2_fragment_ppm']);self.method['extract_ms2_evidence']=True
+        self.method['ppm']=float(self.method['ms1_mass_error_ppm'])
+        self.method['extract_ms2_evidence']=True
         self._sync_score_filter_widget()
         self._refresh_method_summary()
+        self._column_filters={};self._extra_columns=[]
+        return super()._run_input_queue()
 
     def _set_inline_busy(self,busy):
         super()._set_inline_busy(busy)

@@ -7,23 +7,10 @@ ASSETS=Path(__file__).resolve().parents[1]/'assets'
 
 
 def _brand_pixmap():
-    # Preserve the original molecular motif; draw the current name natively.
-    source=QtGui.QPixmap(str(ASSETS/'glycorna_ex_logo.png'))
-    if source.isNull():raise RuntimeError('GlycoRNA-MF logo asset is missing.')
-    width,height=source.width(),source.height()
-    pixels=QtGui.QPixmap(source.size());pixels.fill(QtCore.Qt.transparent)
-    painter=QtGui.QPainter(pixels)
-    painter.setRenderHint(QtGui.QPainter.Antialiasing,True)
-    painter.setPen(QtCore.Qt.NoPen);painter.setBrush(QtGui.QColor('#ecdff8'))
-    painter.drawRoundedRect(QtCore.QRectF(0,0,width,height),width*.22,height*.22)
-    top=round(height*.76)
-    painter.drawPixmap(QtCore.QRect(0,0,width,top),source,QtCore.QRect(0,0,width,top))
-    font=QtGui.QFont('Arial');font.setBold(True);font.setPixelSize(round(height*.105))
-    painter.setFont(font);painter.setPen(QtGui.QColor('#4b388b'))
-    painter.drawText(QtCore.QRect(round(width*.035),top,round(width*.93),round(height*.20)),
-                     QtCore.Qt.AlignCenter,APP_NAME)
-    painter.end()
-    return pixels
+    pixmap = QtGui.QPixmap(str(ASSETS / 'GlycoRNA-MF_icon_lavender.png'))
+    if pixmap.isNull():
+        raise RuntimeError('GlycoRNA-MF startup icon is missing.')
+    return pixmap
 
 
 def application_icon():

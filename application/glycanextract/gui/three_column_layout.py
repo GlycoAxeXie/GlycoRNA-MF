@@ -105,7 +105,8 @@ class ThreeColumnLayoutMixin:
             if not integer:w.setDecimals(decimals)
             w.setKeyboardTracking(False);form.addRow(label,w);self._inline_controls[key]=w;w.valueChanged.connect(lambda value,k=key:self._inline_changed(k,value));return w
         number('ms1_mass_error_ppm',self._t('MS1 Tolerance (ppm)','MS1 容差 (ppm)'),.1,100)
-        number('ms2_fragment_ppm',self._t('MS2 Tolerance (ppm)','MS2 容差 (ppm)'),1,200)
+        number('ms2_precursor_ppm',self._t('DDA precursor (ppm)','DDA 前体容差 (ppm)'),1,200)
+        number('ms2_fragment_ppm',self._t('MS2 fragment (ppm)','MS2 碎片容差 (ppm)'),1,200)
         def section(en,zh):
             label=QtWidgets.QLabel(self._t(en,zh));label.setStyleSheet('background:#e7f0f8;padding:5px;font-weight:600');form.addRow(label)
         def check(key,en,zh):
@@ -142,7 +143,7 @@ class ThreeColumnLayoutMixin:
         if not hasattr(self,'_inline_controls'):return
         self._inline_updating=True
         try:
-            for key in ('ms1_mass_error_ppm','ms2_fragment_ppm'):
+            for key in ('ms1_mass_error_ppm','ms2_precursor_ppm','ms2_fragment_ppm'):
                 control=self._inline_controls[key]
                 control.blockSignals(True)
                 control.setMaximum(50 if self.method.get('extraction_mode_type')=='RNA' else (100 if key=='ms1_mass_error_ppm' else 200))
@@ -151,6 +152,7 @@ class ThreeColumnLayoutMixin:
             self._inline_controls['ms2_min_relative_intensity_pct'].setMinimum(.1)
             for key,w in self._inline_controls.items():
                 w.blockSignals(True);v=self.method.get(key)
+                if key=='score_threshold':w.setDecimals(2 if self.method.get('extraction_mode_type','Glycan')=='Glycan' else 4)
                 if isinstance(w,QtWidgets.QCheckBox):w.setChecked(bool(v))
                 elif isinstance(w,QtWidgets.QComboBox):
                     idx=w.findData(v);w.setCurrentIndex(idx if idx>=0 else w.findText(str(v)))
@@ -167,6 +169,7 @@ class ThreeColumnLayoutMixin:
             self._inline_controls['ms2_min_relative_intensity_pct'].setMinimum(.1)
 
             form=self._inline_form
+            form.setRowVisible(self._inline_controls['ms2_precursor_ppm'],self.method.get('ms2_mode')=='DDA')
             for widget in getattr(self,'_rna_specific_rows',[]):
                 form.setRowVisible(widget,rna)
             form.setRowVisible(self._mode_specific_rows['DDA'],self.method.get('ms2_mode')=='DDA')
@@ -243,7 +246,6 @@ class ThreeColumnLayoutMixin:
             prefix='rt' if key=='full_rt' else 'mz'
             for suffix in ('min','max'):self._inline_controls[prefix+'_'+suffix].setEnabled(not value)
         if key=='ms1_mass_error_ppm':self.method['ppm']=float(value)
-        if key=='ms2_fragment_ppm':self.method['ms2_precursor_ppm']=float(value)
         if key=='max_charge':self.method['charges']=list(range(1,int(value)+1))
         self._refresh_method_summary();self._sync_score_filter_widget()
         if key in ('score_threshold','score_operator','abs_height_enabled','min_height') and hasattr(self,'all_df'):self._queue_result_refresh()

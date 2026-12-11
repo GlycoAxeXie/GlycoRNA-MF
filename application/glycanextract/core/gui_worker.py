@@ -1,14 +1,14 @@
 """Isolated desktop jobs with the selected user scoring threshold."""
 from pathlib import Path
-from glycanextract.core.candidate_io import read_candidates
 import json,sys,traceback
 import numpy as np
 import pandas as pd
 from glycanextract.progress_io import write_progress
 
 def display_rows(df,method):
- score=pd.to_numeric(df.score,errors='coerce');v=float(method.get('score_threshold',0));op=method.get('score_operator','>')
- mask={'>':score>v,'>=':score>=v,'<':score<v,'<=':score<=v,'=':score==v}[op]
+ from glycanextract.gui.score_selection import score_mask
+ mask=score_mask(df.score,method.get('score_threshold',0),method.get('score_operator','>'),
+                 glycan=method.get('extraction_mode_type','Glycan')=='Glycan')
  if method.get('abs_height_enabled',False):mask &= pd.to_numeric(df.height,errors='coerce')>=float(method.get('min_height',0))
  out=df.loc[mask]
  if method.get('extraction_mode_type')=='Glyco-nucleoside':
@@ -91,7 +91,7 @@ def run_job(config_path):
   ranges={k:None if method.get('full_rt',True) else float(method[k]) for k in ['rt_min','rt_max']}
   ranges.update({k:None if method.get('full_mz',True) else float(method[k]) for k in ['mz_min','mz_max']})
   if cfg.get('operation','detect')=='xic':
-   df=read_candidates(cfg['results_csv']);df=df[df.cache_index.isin(cfg['indices'])]
+   df=pd.read_csv(cfg['results_csv'],dtype={'code':str});df=df[df.cache_index.isin(cfg['indices'])]
    emit('正在提取当前页色谱和 MS1 谱图…')
    with prepared_ms1_input(cfg['input']) as infile:
     from .scan_store import prime
@@ -176,10 +176,12 @@ def run_job(config_path):
                                     float(method.get('spacing_tolerance_mz',.0015)),
                                     float(method.get('spacing_tolerance_ppm',15.)))
     lookup={(str(c.code),int(c.charge),float(c.rt)):c for c in candidates}
+    df['_final_boundary']=False
     for row in changed:
      mask=(df.code.astype(str)==str(row['code'])) & (df.charge==row['charge']) & (df.rt==row['rt'])
      if int(mask.sum())!=1:raise RuntimeError('Final-boundary identity is not unique')
      c=lookup[(str(row['code']),int(row['charge']),float(row['rt']))]
+     df.loc[mask,'_final_boundary']=True
      for field in ('peak_start_rt','peak_end_rt','peak_area','volume'):
       df.loc[mask,field]=getattr(c,field)
    # Expanded-area signals are audit-only, never another hard identity gate.

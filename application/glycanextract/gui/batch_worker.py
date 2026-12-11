@@ -1,7 +1,7 @@
 """Sequential isolated file jobs and streaming combined Final export."""
 from pathlib import Path
-from glycanextract.core.candidate_io import read_candidates
 import csv
+from glycanextract.core.candidate_io import read_candidates
 import gc,json,os,signal,subprocess,sys,time,shutil
 import pandas as pd
 from glycanextract.progress_io import write_progress
@@ -39,7 +39,7 @@ def combine(records,library,method,target,progress=lambda x:None,selection=None)
         from .score_selection import score_mask
         target=Path(target);frames=[]
         for record in records:
-            df=read_candidates(record['csv'])
+            df=pd.read_csv(record['csv'],dtype={'code':str},low_memory=False)
             df=df.loc[score_mask(df.score,float(method.get('score_threshold',0)),method.get('score_operator','>'))]
             if method.get('abs_height_enabled',False):
                 df=df.loc[pd.to_numeric(df.height,errors='coerce').ge(float(method.get('min_height',0)))]
@@ -59,17 +59,18 @@ def combine(records,library,method,target,progress=lambda x:None,selection=None)
     import numpy as np
     target=Path(target);temporary=target.with_name(target.name+'.partial');written=False;subtype_totals=[]
     rna=method.get('extraction_mode_type')=='RNA'
-    from .score_selection import selected_candidate_mask,filter_features,verify_export_scores
+    from .score_selection import score_mask,filter_features,verify_scores
     selection=selection or {}
     abundance_path=target.with_name(target.stem+'_Abundance.csv')
     abundance_temporary=abundance_path.with_name(abundance_path.name+'.partial')
     abundance_written=False
     for i,record in enumerate(records):
         progress(f'合并结果 {i+1}/{len(records)}：{record["sample"]}')
-        df=read_candidates(record['csv'])
+        df=read_candidates(record['csv'],method.get('extraction_mode_type','Glycan'))
         cutoff=float(method.get('score_threshold',0))
         op=method.get('score_operator','>')
-        chosen = selected_candidate_mask(df, cutoff, op)
+        chosen=score_mask(df.score,cutoff,op,glycan=not rna)
+        if 'additional_request' in df:chosen|=df.additional_request.fillna(False).astype(bool)
         df=df.loc[chosen].copy()
         from glycanextract.core.result_metrics import metric_values
         for metric in ('height','volume','peak_area'):df['_display_'+metric]=metric_values(df,metric)
@@ -86,7 +87,7 @@ def combine(records,library,method,target,progress=lambda x:None,selection=None)
                 values=df['_display_'+metric];total=float(values.sum())
                 df[metric+'_abundance_pct']=values/total*100 if total>0 else np.nan
             df=filter_features(df,selection.get('status_index',3),selection.get('search',''),
-                               selection.get('list_rules',()))
+                               selection.get('list_rules',()),glycan=not rna)
         if df.empty:
             from .final_exports import FINAL_COLUMNS,RNA_FINAL_COLUMNS
             table=pd.DataFrame(columns=RNA_FINAL_COLUMNS if method.get('extraction_mode_type')=='RNA' else FINAL_COLUMNS)
@@ -111,7 +112,11 @@ def combine(records,library,method,target,progress=lambda x:None,selection=None)
         if 'Sample' not in table.columns:
             raise ValueError('Final export missing Sample column')
         table['Sample']=record['sample']
-        verify_export_scores(table,df,cutoff,op)
+        if len(table):
+            # Additional requests remain visible even when the user's score
+            # threshold excludes their score; verify only ordinary rows.
+            valid=table.get('Detection Status',pd.Series('',index=table.index)).fillna('').eq('')
+            verify_scores(table.loc[valid,'RNA Score' if rna else 'Glycan Score'],cutoff,op,glycan=not rna)
         export=table.copy();score='RNA Score' if 'RNA Score' in export else 'Glycan Score'
         export[score]=pd.to_numeric(export[score],errors='coerce').map(lambda v:f'{v:.2f}' if pd.notna(v) else '')
         if 'Isotope Distribution Score' in export:
@@ -169,7 +174,9 @@ def run_batch_job(config_path):
             if excel:write_combined_excel(result,abundance,cfg['target'],emit)
             finish({'ok':True,'operation':'combine','combined_file':cfg['target'],'combined_csv':result,'abundance_csv':abundance});return 0
         except Exception as e:finish({'ok':False,'error':str(e)});return 1
-    records=[];errors=[];sample_status=[];used={};child=None
+    records=[];errors=[];used={};child=None
+    status_rows = []
+    status_file = Path(cfg.get('export_dir') or out) / 'Batch_Status.csv'
     def stop_child():
         if child is None or child.poll() is not None:return
         if os.name=='nt':subprocess.run(['taskkill','/PID',str(child.pid),'/T','/F'],capture_output=True)
@@ -183,49 +190,56 @@ def run_batch_job(config_path):
     from .final_exports import normalize_sample_name
     for index,path in enumerate(cfg['inputs']):
         if (out/'cancel.request').exists():finish({'ok':False,'cancelled':True});return 1
-        folder=out/f'sample_{index+1:03d}';folder.mkdir(exist_ok=True)
+        folder=out/f'sample_{index+1:03d}'
         sample=normalize_sample_name(Path(path).stem);used[sample]=used.get(sample,0)+1
         if used[sample]>1:sample+=f' [file {index+1}]'
         child_method=dict(cfg['method'])
         job=dict(results_only=bool(cfg.get('results_only',False)),input=path,library=cfg['library'],method=child_method,operation='rna_detect' if cfg['method'].get('extraction_mode_type')=='RNA' else 'detect',output_dir=str(folder))
-        jp=folder/'job.json';jp.write_text(json.dumps(job))
-        emit(f'队列 {index+1}/{len(cfg["inputs"])}：{Path(path).name}')
-        args=[sys.executable,'--worker',str(jp)]
+        job_path = folder / 'job.json'
+        args=[sys.executable,'--worker',str(job_path)]
         if not getattr(sys,'frozen',False):args.insert(1,str(Path(__file__).resolve().parents[2]/'app.py'))
-        with (folder/'process.log').open('w') as log:
-            child=subprocess.Popen(args,stdout=log,stderr=log,start_new_session=os.name!='nt')
-            (out/'active_worker.json').write_text(json.dumps({'pid':child.pid,'input':path}),encoding='utf-8')
-            while child.poll() is None:
-                if (out/'cancel.request').exists():stop_child();finish({'ok':False,'cancelled':True});return 1
-                try:emit(f'{index+1}/{len(cfg["inputs"])} {Path(path).name} | '+json.loads((folder/'progress.json').read_text(encoding='utf-8'))['message'])
-                except (OSError,ValueError,KeyError):pass
-                time.sleep(.2)
         try:
+            folder.mkdir(exist_ok=True)
+            job_path.write_text(json.dumps(job), encoding='utf-8')
+            emit(f'队列 {index+1}/{len(cfg["inputs"])}：{Path(path).name}')
+            with (folder/'process.log').open('w') as log:
+                child=subprocess.Popen(args,stdout=log,stderr=log,start_new_session=os.name!='nt')
+                (out/'active_worker.json').write_text(json.dumps({'pid':child.pid,'input':path}),encoding='utf-8')
+                while child.poll() is None:
+                    if (out/'cancel.request').exists():stop_child();finish({'ok':False,'cancelled':True});return 1
+                    try:emit(f'{index+1}/{len(cfg["inputs"])} {Path(path).name} | '+json.loads((folder/'progress.json').read_text(encoding='utf-8'))['message'])
+                    except (OSError,ValueError,KeyError):pass
+                    time.sleep(.2)
+            if not (folder/'result.json').is_file():
+                with (folder/'process.log').open('rb') as log:
+                    size = log.seek(0, os.SEEK_END)
+                    log.seek(max(0, size - 2000))
+                    diagnostic = log.read().decode('utf-8', errors='replace').strip()
+                raise RuntimeError(diagnostic or f'Worker exited with code {child.returncode} without a result')
             result=json.loads((folder/'result.json').read_text(encoding='utf-8'))
             if child.returncode or not result.get('ok'):raise RuntimeError(result.get('error','Worker failed'))
             records.append(dict(input=path,sample=sample,csv=result['csv'],cache=result.get('cache'),count=result['count']))
-            sample_status.append((path, sample, 'success', result['count'], ''))
-        except Exception as e:
-            reason = str(e)
-            if not (folder/'result.json').is_file():
-                reason = (folder/'process.log').read_text(encoding='utf-8',errors='replace').strip()[-2000:] or reason
-            errors.append({'input':path,'error':reason})
-            sample_status.append((path, sample, 'failed', None, reason))
+            status_rows.append((path, sample, 'success', result['count'], ''))
+        except Exception as exc:
+            stop_child()
+            errors.append({'input': path, 'sample': sample, 'error': str(exc)})
+            status_rows.append((path, sample, 'failed', None, str(exc)))
         child=None
-    status_dir = Path(cfg.get('export_dir') or out)
     try:
-        status_dir.mkdir(parents=True, exist_ok=True)
-        status_file = status_dir / 'Batch_Status.csv'
+        status_file.parent.mkdir(parents=True, exist_ok=True)
         temporary = status_file.with_suffix('.csv.partial')
-        with temporary.open('w', encoding='utf-8-sig', newline='') as stream:
+        with temporary.open('w', newline='', encoding='utf-8-sig') as stream:
             writer = csv.writer(stream)
             writer.writerow(['Input', 'Sample', 'Status', 'Candidate Count', 'Error'])
-            writer.writerows(sample_status)
-        os.replace(temporary, status_file)
+            writer.writerows(status_rows)
+        temporary.replace(status_file)
     except OSError as exc:
-        finish(dict(ok=False, error=str(exc), records=records, errors=errors))
+        finish(dict(ok=False, error=f'Could not save {status_file}: {exc}', records=records, errors=errors))
         return 1
-    if not records:finish({'ok':False,'error':'All input files failed: '+json.dumps(errors,ensure_ascii=False)});return 1
+    if not records:
+        finish(dict(ok=False, error=f'All {len(errors)} input files failed. See {status_file}',
+                    records=records, errors=errors, status_csv=str(status_file)))
+        return 1
     try:
         combined,abundance=combine(records,cfg['library'],cfg['method'],out/'Combined_Final.csv',emit)
         if cfg.get('export_dir'):
@@ -235,5 +249,5 @@ def run_batch_job(config_path):
                 shutil.copyfile(source,temp);os.replace(temp,target)
                 if name=='Combined_Final.csv':combined=str(target)
                 else:abundance=str(target)
-        finish({'ok':True,'operation':'batch','status_csv':str(status_file),'records':records,'errors':errors,'combined_csv':combined,'abundance_csv':abundance,'count':sum(x['count'] for x in records)});return 0
-    except Exception as e:finish({'ok':False,'error':str(e),'records':records,'errors':errors});return 1
+        finish({'ok':True,'operation':'batch','records':records,'errors':errors,'status_csv':str(status_file),'combined_csv':combined,'abundance_csv':abundance,'count':sum(x['count'] for x in records)});return 0
+    except Exception as e:finish({'ok':False,'error':f'{e}\n{status_file}','records':records,'errors':errors,'status_csv':str(status_file)});return 1

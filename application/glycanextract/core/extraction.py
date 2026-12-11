@@ -2,6 +2,7 @@
 centroid_sum sums ALL centroid intensities in an inclusive +/- ppm window.
 This function does not centroid profile spectra or integrate across m/z.
 """
+from functools import lru_cache
 import numpy as np
 MODES=('centroid_sum','strongest')
 
@@ -10,15 +11,19 @@ def validate_mode(mode):
         raise ValueError(f'Unknown extraction mode {mode!r}; choose {MODES}')
     return mode
 
+@lru_cache(maxsize=8192, typed=True)
+def _window_bounds(target, ppm):
+    if not np.isfinite(target) or target <= 0 or not np.isfinite(ppm) or ppm <= 0:
+        raise ValueError('Target m/z and ppm must be positive finite values')
+    tol = target * ppm * 1e-6
+    return np.nextafter(target - tol, -np.inf), np.nextafter(target + tol, np.inf)
+
 def extract_window(mz,intensity,target,ppm=10.0,mode='centroid_sum'):
     validate_mode(mode)
-    if not np.isfinite(target) or target<=0 or not np.isfinite(ppm) or ppm<=0:
-        raise ValueError('Target m/z and ppm must be positive finite values')
-    tol=target*ppm*1e-6
-    # Inclusive endpoints. nextafter prevents binary rounding from excluding
-    # a centroid lying exactly on a mathematically specified boundary.
-    lo=np.searchsorted(mz,np.nextafter(target-tol,-np.inf),'left')
-    hi=np.searchsorted(mz,np.nextafter(target+tol,np.inf),'right')
+    lower, upper = _window_bounds(target, ppm)
+    masses = np.asarray(mz)
+    lo = masses.searchsorted(lower, 'left')
+    hi = masses.searchsorted(upper, 'right')
     if hi<=lo:return 0.0,float('nan')
     seg=np.asarray(intensity[lo:hi],float)
     if mode=='strongest':

@@ -84,7 +84,12 @@ class FeatureTableWidget(QtWidgets.QTableView):
    for j in range(self.columnCount()):self.fill(i,j)
   m.blockSignals(old)
  def load_frame(self,frame,colors,checked,prefix):
-  self.loading=True;m=self.model();m.clear();self.rows=list(frame.itertuples(index=False,name=None));self.values=[tuple(map(text,row)) for row in self.rows];self.colors=list(colors);self.checked=list(checked);self.extra={}
+  self.loading=True;m=self.model();m.clear();self.rows=list(frame.itertuples(index=False,name=None))
+  if 'Glycan Score' in frame:
+   frame=frame.copy(deep=False)
+   frame['Glycan Score']=frame['Glycan Score'].map(lambda v:f'{v:.2f}' if text(v) else '')
+  self.values=[tuple(map(text,row)) for row in frame.itertuples(index=False,name=None)]
+  self.colors=list(colors);self.checked=list(checked);self.extra={}
   self._headers=list(prefix)+list(frame.columns);m.setColumnCount(len(self._headers));m.setRowCount(len(self.rows));m.setHorizontalHeaderLabels(self._headers);self.loading=False
  def reorder(self,order):
   current=self.currentIndex()

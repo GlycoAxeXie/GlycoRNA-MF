@@ -114,6 +114,10 @@ def build_final_table(src,sample,library_path,ms2_status=None,ms2_detail=None,in
     def rtval(primary,fallback):
         a=pd.to_numeric(val(primary,fallback),errors='coerce');b=pd.to_numeric(val(fallback),errors='coerce')
         return a.where(a.notna()&(a>0),b)
+    # Reintegrated features use the repaired bounds for both metrics. Other
+    # features retain the native quantitation interval across their selected ions.
+    from glycanextract.core.result_metrics import glycan_integration_bounds
+    start, end = glycan_integration_bounds(src)
     if ms2_status:
         ms2=src.apply(lambda r:'×' if bool(r.get('additional_request',False)) and r.get('additional_status')!='Detected' else ms2_status(r),axis=1).reset_index(drop=True)
         details=[(0,0) if bool(r.get('additional_request',False)) and r.get('additional_status')!='Detected' else ms2_detail(r) for _,r in src.iterrows()]
@@ -144,8 +148,8 @@ def build_final_table(src,sample,library_path,ms2_status=None,ms2_detail=None,in
         'Glycan Formula':fld('Glycan formula'),
         'Neutral Mass':pd.to_numeric(pd.Series(fld('Neutral mass')),errors='coerce'),
         'Scan Time (min)':rtval('quant_apex_rt','rt'),
-        'Scan Start (min)':rtval('quant_rt_start','peak_start_rt'),
-        'Scan End (min)':rtval('quant_rt_end','peak_end_rt'),
+        'Scan Start (min)':start,
+        'Scan End (min)':end,
         'Charge State':val('charge'),
         'Theoretical m/z':val('theoretical_mz'),
         'Observed m/z':val('observed_mz'),

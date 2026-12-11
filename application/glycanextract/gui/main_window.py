@@ -4,11 +4,9 @@ import pyqtgraph as pg
 import pandas as pd, numpy as np
 import json, zipfile, tempfile, shutil
 from pathlib import Path
-from glycanextract.core.candidate_io import read_candidates
 from html import escape
 import colorsys
 from .branding import APP_NAME
-from .defaults import default_method, default_display_options
 
 BLUE='#d9ecff'; HEADER='#8fc2f2'; BORDER='#6f9fc8'; GRID='#d7d7d7'
 
@@ -38,49 +36,12 @@ class LegacyMainWindow(QtWidgets.QMainWindow):
     results_ready=QtCore.Signal(dict)
 
     def __init__(self, result_csv=None, xic_cache=None):
-        super().__init__()
-        self._language_pairs={}
-        self.lang=str(QtCore.QSettings('GlycanExtract','GlycanExtract').value('language','zh'))
-        self.lang=self.lang if self.lang in ('en','zh') else 'en'
-        self.setWindowTitle(APP_NAME)
-        self.resize(1900,1000)
-        self.df=pd.DataFrame()
-        self.cache=None
-        self.curves=[]
-        self.fills=[]
-        self.labels=[]
-        self.label_levels=[]
-        self.color_overrides={}
-        self.ms2_scans=None
-        self.ms2_loaded_path=None
-        self.ms2_status_by_key={}
-        self._ms2_display_cache={}
-        self._ms2_cache_ready=False
-        self.ms2_converted_path=None
-        self.current_mzml=None
-        self.current_library=None
-        self.library_name=''
-        self.library_count=0
-        self.library_source=''
-        self.method = default_method()
-        self.display_options = default_display_options()
-        self._apply_theme()
-        self._build()
-        self._apply_three_column_layout()
-        self._initialize_batch_ui()
-        self._restore_or_default_library()
-        self.open_action.triggered.connect(self._choose_mzml)
-        self.run_action.triggered.connect(self._run_analysis)
+        super().__init__(); self._language_pairs={}; self.lang=str(QtCore.QSettings('GlycanExtract','GlycanExtract').value('language','zh')); self.lang=self.lang if self.lang in ('en','zh') else 'en'; self.setWindowTitle(APP_NAME); self.resize(1900,1000)
+        self.df=pd.DataFrame(); self.cache=None; self.curves=[]; self.fills=[]; self.labels=[]; self.label_levels=[]; self.color_overrides={}
+        self.ms2_scans=None; self.ms2_loaded_path=None; self.ms2_status_by_key={}; self._ms2_display_cache={}; self._ms2_cache_ready=False; self.ms2_converted_path=None; self.current_mzml=None; self.current_library=None; self.library_name=''; self.library_count=0; self.library_source=''; self.method={'ion':'+H','charges':[1,2,3],'max_charge':3,'max_isotope':8,'ppm':10.0,'full_rt':True,'full_mz':True,'score_operator':'>','rt_min':0.0,'rt_max':60.0,'mz_min':100.0,'mz_max':3000.0,'spacing_tolerance_mz':0.0015,'spacing_tolerance_ppm':15.0,'ms1_mass_error_ppm':10.0,'abs_height_enabled':False,'min_height':0.0,'rel_height_enabled':False,'relative_height_pct':0.0,'score_threshold':0.0,'ms2_mode':'DDA','dda_ms2_window_min':1.0,'dia_ms2_window_sec':10.0,'ms2_precursor_ppm':20.0,'ms2_fragment_ppm':20.0,'ms2_min_relative_intensity_pct':.1,'instrument_vendor':'Auto','extraction_mode_type':'Glycan','rna_charge_min':1,'rna_charge_max':1,'rna_polarity':'positive','extract_ecc':True,'extract_ms2_evidence':True,'smooth_points':7,'high_threshold':80.0}; self.method.update(near_mass_ratio_auto=True,near_mass_ratio_min=0.,near_mass_ratio_max=100.,rna_mminus1_ratio_max=.01,rna_mminus1_background_sigma=3.,rna_mminus1_consecutive_scans=3); self.display_options={'decimals':3,'fill':True,'fill_alpha':95,'labels':True,'vertical_labels':True,'label_rt':True,'line_width':1.6}; self._apply_theme(); self._build(); self._apply_three_column_layout(); self._initialize_batch_ui(); self._restore_or_default_library(); self.open_action.triggered.connect(self._choose_mzml); self.run_action.triggered.connect(self._run_analysis)
         from .job_controller import JobController
-        self.jobs=JobController(self)
-        self.jobs.progress.connect(self._show_job_progress)
-        self.jobs.succeeded.connect(self._job_success)
-        self.jobs.failed.connect(self._job_failure)
-        self.jobs.stopped.connect(self._job_stopped)
-        self._job_operation=None
-        self._analysis_config=None
-        self._page=0
-        self._page_size=200
+        self.jobs=JobController(self); self.jobs.progress.connect(self._show_job_progress); self.jobs.succeeded.connect(self._job_success); self.jobs.failed.connect(self._job_failure); self.jobs.stopped.connect(self._job_stopped)
+        self._job_operation=None; self._analysis_config=None; self._page=0; self._page_size=200
         if result_csv: self.load_results(result_csv, xic_cache)
 
     def _t(self,en,zh):
@@ -634,7 +595,7 @@ class LegacyMainWindow(QtWidgets.QMainWindow):
         bar=QtWidgets.QHBoxLayout();bar.addWidget(QtWidgets.QLabel(self._t('Score','评分')))
         self.result_filter=QtWidgets.QComboBox();self.result_filter.addItems(['Accepted','Review','Ambiguous',self._t('All','全部')]);self.result_filter.setCurrentIndex(3);self.result_filter.hide()
         self.score_operator=QtWidgets.QComboBox();self.score_operator.addItems(['>','>=','<','<=','=']);self.score_operator.setCurrentText(self.method.get('score_operator','>'));self.score_operator.currentTextChanged.connect(self._score_operator_changed);bar.addWidget(self.score_operator)
-        self.score_filter=QtWidgets.QDoubleSpinBox();self.score_filter.setRange(0,100);self.score_filter.setDecimals(4);self.score_filter.setValue(float(self.method.get('score_threshold',0.0)));self.score_filter.valueChanged.connect(self._score_filter_changed);bar.addWidget(self.score_filter)
+        self.score_filter=QtWidgets.QDoubleSpinBox();self.score_filter.setRange(0,100);self.score_filter.setDecimals(2 if self.method.get('extraction_mode_type','Glycan')=='Glycan' else 4);self.score_filter.setValue(float(self.method.get('score_threshold',0.0)));self.score_filter.valueChanged.connect(self._score_filter_changed);bar.addWidget(self.score_filter)
         self.batch_color_btn=QtWidgets.QPushButton(self._t('Feature colors…','糖型颜色设置…'));self.batch_color_btn.clicked.connect(self._batch_edit_color);bar.addWidget(self.batch_color_btn);bar.addStretch(1);vl.addLayout(bar)
         filter_host=QtWidgets.QWidget();filter_layout=QtWidgets.QVBoxLayout(filter_host)
         self._add_list_filter_controls(filter_layout)
@@ -820,7 +781,7 @@ class LegacyMainWindow(QtWidgets.QMainWindow):
         filt=QtWidgets.QWidget(); ff=QtWidgets.QFormLayout(filt)
         absrow=QtWidgets.QWidget(); ah=QtWidgets.QHBoxLayout(absrow); ah.setContentsMargins(0,0,0,0); absen=QtWidgets.QCheckBox(self._t('Enable','启用')); absen.setChecked(bool(self.method.get('abs_height_enabled',False))); absval=QtWidgets.QDoubleSpinBox(); absval.setRange(0,1e12); absval.setDecimals(0); absval.setValue(float(self.method.get('min_height',0.0))); ah.addWidget(absen); ah.addWidget(QtWidgets.QLabel('≥')); ah.addWidget(absval); ff.addRow(self._t('Absolute peak height','绝对峰高'),absrow)
         relrow=QtWidgets.QWidget(); rh=QtWidgets.QHBoxLayout(relrow); rh.setContentsMargins(0,0,0,0); relen=QtWidgets.QCheckBox(self._t('Enable','启用')); relen.setChecked(bool(self.method.get('rel_height_enabled',False))); relval=QtWidgets.QDoubleSpinBox(); relval.setRange(0,100); relval.setDecimals(2); relval.setValue(float(self.method.get('relative_height_pct',0.0))); relval.setSuffix(' %'); rh.addWidget(relen); rh.addWidget(QtWidgets.QLabel('≥')); rh.addWidget(relval); ff.addRow(self._t('Relative peak height','相对峰高'),relrow)
-        score=QtWidgets.QDoubleSpinBox(); score.setRange(0,100); score.setDecimals(4); score.setValue(float(self.method.get('score_threshold',0.0))); score.setSuffix(' / 100'); scorebox=QtWidgets.QWidget(); scorelayout=QtWidgets.QHBoxLayout(scorebox); scorelayout.setContentsMargins(0,0,0,0); scoreop=QtWidgets.QComboBox(); scoreop.addItems(['>','>=','<','<=','=']); scoreop.setCurrentText(self.method.get('score_operator','>')); scorelayout.addWidget(scoreop); scorelayout.addWidget(score); ff.addRow(self._t('Custom score threshold','自定义分数阈值'),scorebox)
+        score=QtWidgets.QDoubleSpinBox(); score.setRange(0,100); score.setDecimals(2 if self.method.get('extraction_mode_type','Glycan')=='Glycan' else 4); score.setValue(float(self.method.get('score_threshold',0.0))); score.setSuffix(' / 100'); scorebox=QtWidgets.QWidget(); scorelayout=QtWidgets.QHBoxLayout(scorebox); scorelayout.setContentsMargins(0,0,0,0); scoreop=QtWidgets.QComboBox(); scoreop.addItems(['>','>=','<','<=','=']); scoreop.setCurrentText(self.method.get('score_operator','>')); scorelayout.addWidget(scoreop); scorelayout.addWidget(score); ff.addRow(self._t('Custom score threshold','自定义分数阈值'),scorebox)
         tabs.addTab(filt,self._t('Peak Filters','峰高过滤器'))
         iotab=QtWidgets.QWidget();ioform=QtWidgets.QFormLayout(iotab)
         vendor=QtWidgets.QComboBox();[vendor.addItem(self._t('Auto','自动') if x=='Auto' else self._t('Generic mzML','通用 mzML') if x=='Generic mzML' else x,x) for x in ['Auto','Agilent','SCIEX','Thermo','Waters','Bruker','Shimadzu','Generic mzML']];vendor.setCurrentIndex(max(0,vendor.findData(self.method.get('instrument_vendor','Auto'))));ioform.addRow(self._t('Source instrument','来源仪器'),vendor)
@@ -848,6 +809,7 @@ class LegacyMainWindow(QtWidgets.QMainWindow):
             relfrag.setValue(mode_thresholds.get(target,.1 if target=='RNA' else 1.))
             previous_mode[0]=target
         extraction_type.currentIndexChanged.connect(change_relative_mode)
+        extraction_type.currentIndexChanged.connect(lambda index: score.setDecimals(2 if extraction_type.currentData()=='Glycan' else 4))
         ms2form.addRow(QtWidgets.QLabel(self._t('MS2 evidence does not alter v1.05 MS1 detection or Volume.','MS2 证据不改变 v1.05 的 MS1 检测结果或体积。')))
         tabs.addTab(ms2tab,'MS2 (DDA/DIA)')
 
@@ -944,7 +906,7 @@ class LegacyMainWindow(QtWidgets.QMainWindow):
         cutoff=float(self.score_filter.value()) if hasattr(self,'score_filter') else float(self.method.get('score_threshold',0))
         if 'score' in src.columns:
             from .score_selection import score_mask
-            src=src.loc[score_mask(src.score,cutoff,self.method.get('score_operator','>'))].copy()
+            src=src.loc[score_mask(src.score,cutoff,self.method.get('score_operator','>'),glycan=self.method.get('extraction_mode_type','Glycan')=='Glycan')].copy()
         if src.empty:return pd.DataFrame()
         sample=normalize_sample_name(Path(self.current_mzml).stem) if self.current_mzml else 'Sample'
         if 'instrument_mode' in src and src.instrument_mode.eq('RNA').all():
@@ -1139,6 +1101,7 @@ class LegacyMainWindow(QtWidgets.QMainWindow):
     def _sync_score_filter_widget(self):
         if hasattr(self,'score_filter'):
             self.score_filter.blockSignals(True)
+            self.score_filter.setDecimals(2 if self.method.get('extraction_mode_type','Glycan')=='Glycan' else 4)
             self.score_filter.setValue(float(self.method.get('score_threshold',0.0)))
             self.score_filter.blockSignals(False)
             self.score_operator.blockSignals(True);self.score_operator.setCurrentText(self.method.get('score_operator','>'));self.score_operator.blockSignals(False)
@@ -1182,17 +1145,10 @@ class LegacyMainWindow(QtWidgets.QMainWindow):
     def load_results(self,path,xic_cache=None):
         if hasattr(self,'_prefetched_df'):
             self.all_df=self._prefetched_df;del self._prefetched_df
-        else:self.all_df=read_candidates(path).sort_values('rt').reset_index(drop=True)
-        boundary_file=Path(path).parent/'final_boundaries.json'
-        if boundary_file.exists():
-            import json
-            corrections=json.loads(boundary_file.read_text(encoding='utf8'))['changed']
-            keys={(str(v['code']),int(v['charge']),float(v['rt'])) for v in corrections}
-            lookup={(str(v['code']),int(v['charge']),float(v['rt'])):v for v in corrections}
-            self.all_df['_final_boundary']=[(str(r.code),int(r.charge),float(r.rt)) in keys
-                for r in self.all_df.itertuples(index=False)]
-            self.all_df['_final_baseline']=[lookup.get((str(r.code),int(r.charge),float(r.rt)))
-                for r in self.all_df.itertuples(index=False)]
+        else:
+            from glycanextract.core.candidate_io import read_candidates
+            mode = self.method.get('extraction_mode_type','Glycan')
+            self.all_df = read_candidates(path, mode, include_baseline=True).sort_values('rt').reset_index(drop=True)
         if not getattr(self,'_analysis_config',None) and not getattr(self,'_results_library',None): self._results_library=self.current_library
         if 'feature_id' not in self.all_df:self.all_df['feature_id']=np.arange(1,len(self.all_df)+1)
         if self.cache is not None:self.cache.close()

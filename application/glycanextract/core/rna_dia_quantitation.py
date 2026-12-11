@@ -10,7 +10,7 @@ from .dia_selection import window_key
 RNA_DIA_STAGE='after_ms2_assignment:MS2_quant_MS1+MS2_display_DIA'
 
 
-def product_trace(scans,row,method):
+def product_trace(scans,row,method,quantitation=False):
     from .rna_mode import select_rna_ms2
     from .rna_rules import PeakScanView
     from .rna_chromatographic_identity import diagnostic_signal
@@ -27,6 +27,15 @@ def product_trace(scans,row,method):
     end=max(float(row.get('peak_end_rt',apex)),float(row.get('rna_display_rt_end',apex)))
     margin=max(.5,.5*(end-start))
     pool=getattr(scans,'timed',scans)
+    def extract_signal(s):
+        if quantitation:
+            # RNA MS2 area uses the complete fixed +/-100 ppm mass channel.
+            # Identity still uses the configured ppm in select_rna_ms2 above;
+            # diagnostic admission and display callers retain their old path.
+            mz=np.asarray(s.mz);intensity=np.asarray(s.intensity)
+            width=product*100.e-6
+            return float(np.sum(intensity[(mz>=product-width)&(mz<=product+width)],dtype=float))
+        return diagnostic_signal(s,product,ppm,.001,max(100.,ppm))[0]
     # The selected isolation/precursor identity is unchanged. Search outside
     # the MS1 interval so MS2 obtains its own actual start/end, within method RT.
     def matched(s):
@@ -37,7 +46,7 @@ def product_trace(scans,row,method):
     available=[s for s in pool if matched(s)]
     eligible=[s for s in available if start-margin<=s.rt<=end+margin]
     while eligible:
-        test=np.asarray([diagnostic_signal(s,product,ppm,.001,max(100.,ppm))[0] for s in eligible],float)
+        test=np.asarray([extract_signal(s) for s in eligible],float)
         threshold=max(float(np.quantile(test,.05))+3.,float(test.max(initial=0.))*.02)
         left=min(s.rt for s in eligible);right=max(s.rt for s in eligible)
         widen_left=bool(np.all(test[:min(3,len(test))]>threshold))
@@ -47,7 +56,7 @@ def product_trace(scans,row,method):
         eligible=expanded;margin*=2.
     eligible.sort(key=lambda s:(s.rt,s.native_id))
     times=np.asarray([s.rt for s in eligible],float)
-    values=np.asarray([diagnostic_signal(s,product,ppm,.001,max(100.,ppm))[0] for s in eligible],float)
+    values=np.asarray([extract_signal(s) for s in eligible],float)
     # Repeated-time spectra are not additional time intervals or summed signal.
     unique,inverse=np.unique(times,return_inverse=True);signal=np.zeros(len(unique))
     np.maximum.at(signal,inverse,values)
@@ -87,7 +96,7 @@ def quantify_ms2(mzml,candidates,rows,method):
     from .diagnostics import MS2Index
     scans=MS2Index(read_ms2(mzml))
     for candidate,row in zip(candidates,rows):
-        times,signal,product=product_trace(scans,row,method)
+        times,signal,product=product_trace(scans,row,method,quantitation=True)
         result=integrate_product(times,signal,row,product)
         if result is None:
             # No MS1 fallback. Preserve the candidate and report zero MS2 Volume.

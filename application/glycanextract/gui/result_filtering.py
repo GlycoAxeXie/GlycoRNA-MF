@@ -29,9 +29,10 @@ class ResultFilteringMixin:
         return pool
 
     def _score_pool(self):
-        from .score_selection import selected_candidate_mask
-        self._apply_unified_display_cutoff()
-        mask = selected_candidate_mask(self.all_df, self.score_filter.value(), self.method.get('score_operator', '>'))
+        self._apply_unified_display_cutoff();score=pd.to_numeric(self.all_df['score'],errors='coerce')
+        from .score_selection import score_mask
+        cutoff=self.score_filter.value();op=self.method.get('score_operator','>');mask=score_mask(score,cutoff,op,glycan=self.method.get('extraction_mode_type','Glycan')=='Glycan')
+        if 'additional_request' in self.all_df:mask|=self.all_df.additional_request.fillna(False).astype(bool)
         pool=self.all_df[mask].copy()
         if 'instrument_mode' in pool and pool.instrument_mode.eq('RNA').all():
             from glycanextract.core.rna_rules import candidate_rna_mask
@@ -55,7 +56,8 @@ class ResultFilteringMixin:
 
     def _filter_list_rows(self, pool):
         from .score_selection import filter_features
-        sub=filter_features(pool,self.result_filter.currentIndex(),self.list_search.text(),self.list_rules,self._ms2_status_for_row)
+        sub=filter_features(pool,self.result_filter.currentIndex(),self.list_search.text(),self.list_rules,self._ms2_status_for_row,
+                            glycan=self.method.get('extraction_mode_type','Glycan')=='Glycan')
         self.abundance_note.setText(self._t('Filtered peaks: ','筛选后峰数：')+f'{len(sub):,}')
         self.abundance_note.setToolTip(self._t('Percentages use the current sample and all active filters.','百分比分母采用当前样品及所有生效筛选条件。'))
         self.list_filter_button.setText(self._t('Filters','列筛选')+f' ({len(self.list_rules)})…')

@@ -105,6 +105,8 @@ def _other(entry,f,ctx):
         g=min(candidates,key=lambda r:abs(float(r['rt'])-float(f['rt']))) if candidates else None
     return g
 
+from .extraction import _window_bounds
+
 def _indices(mz,y,target,ppm,mode,tracked=False,spacing_mz=.0015,spacing_ppm=15.,observed=None):
     if tracked:
         if observed is None:
@@ -115,7 +117,11 @@ def _indices(mz,y,target,ppm,mode,tracked=False,spacing_mz=.0015,spacing_ppm=15.
         if not candidates:return np.array([],dtype=int)
         p=min(candidates,key=lambda p:abs(float(mz[p])-observed))
         return np.array([p],dtype=int) if mz[p]==observed and y[p]>0 else np.array([],dtype=int)
-    tol=target*ppm*1e-6;a=np.searchsorted(mz,np.nextafter(target-tol,-np.inf),'left');b=np.searchsorted(mz,np.nextafter(target+tol,np.inf),'right')
+    lower, upper = _window_bounds(target, ppm)
+    a = mz.searchsorted(lower, 'left')
+    b = mz.searchsorted(upper, 'right')
+    if a == b:
+        return np.empty(0, dtype=int)
     ids=np.arange(a,b);ids=ids[y[ids]>0]
     if mode=='strongest' and len(ids):ids=ids[[int(np.argmax(y[ids]))]]
     return ids

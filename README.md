@@ -1,3 +1,5 @@
+<img src="application/glycanextract/assets/GlycoRNA-MF_icon_lavender.png" alt="GlycoRNA-MF" width="144">
+
 # GlycoRNA-MF
 
 GlycoRNA-MF is a Windows desktop application for finding and quantifying glycans, nucleosides and glyco-nucleoside candidates in LC–MS/MS data. It combines MS1 isotope patterns and chromatographic peaks with MS2 fragment evidence from DDA or DIA acquisitions.

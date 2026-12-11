@@ -13,6 +13,31 @@ def settings(method):
     if not math.isfinite(sigma) or sigma<0 or count<1:raise ValueError('Invalid RNA M-1 background/scan settings')
     return limit,sigma,count
 
+def _core_interval(row,times,mono):
+    """Use identity coelution coordinates, never wider quantitative/display bounds."""
+    start=float(row.peak_start_rt);end=float(row.peak_end_rt);apex=float(row.rt)
+    try:
+        a=float(row.get('rna_peak_core_start',math.nan))
+        b=float(row.get('rna_peak_core_end',math.nan))
+    except (TypeError,ValueError):
+        a=b=math.nan
+    if math.isfinite(a) and math.isfinite(b) and a<=apex<=b and b>a:
+        return max(start,a),min(end,b)
+    # DDA/older rows may not carry the DIA ownership coordinates. Apply the
+    # same MS1 half-height core definition used by RNA peak ownership, anchored
+    # to the detected identity apex and bounded by its original detection lobe.
+    from scipy.ndimage import gaussian_filter1d
+    smooth=gaussian_filter1d(np.maximum(np.asarray(mono,float),0.),1.)
+    lo=int(np.searchsorted(times,start-1e-9,'left'))
+    hi=int(np.searchsorted(times,end+1e-9,'right'))
+    if hi<=lo:return max(start,apex),min(end,apex)
+    p=int(np.clip(np.argmin(abs(times-apex)),lo,hi-1));left=right=p
+    half=.5*float(smooth[p])
+    while left>lo and smooth[left-1]>=half:left-=1
+    while right+1<hi and smooth[right+1]>=half:right+=1
+    return max(start,float(times[max(lo,left-1)])),min(end,float(times[min(hi-1,right+1)]))
+
+
 def filter_frame(frame,mzml,method):
     from .pipeline import load_ms1,_trace,C13
     from .near_mass_filter import _AUDIT_PATH
@@ -25,14 +50,17 @@ def filter_frame(frame,mzml,method):
         target=float(r.theoretical_mz);minus_target=target-C13/int(r.charge)
         for mz in (target,minus_target):
             if mz not in traces:traces[mz]=_trace(scans,mz,ppm,'centroid_sum')[0]
-        # Freeze the original identity lobe: later MS2 integration must not
-        # expand this window or trigger a second identity veto.
-        start=float(r.peak_start_rt);end=float(r.peak_end_rt)
+        # Only the actual identity coelution core can supply M-1/M evidence.
+        # Preserve the original background sampling and all decision thresholds.
+        identity_start=float(r.peak_start_rt);identity_end=float(r.peak_end_rt)
+        identity_left=int(np.searchsorted(rt,identity_start-1e-9,'left'))
+        identity_right=int(np.searchsorted(rt,identity_end+1e-9,'right'))
+        start,end=_core_interval(r,rt,traces[target])
         left=int(np.searchsorted(rt,start-1e-9,'left'));right=int(np.searchsorted(rt,end+1e-9,'right'))
         minus=traces[minus_target][left:right];mono=traces[target][left:right]
         mmax=float(np.max(mono,initial=0.));xmax=float(np.max(minus,initial=0.));ratio=xmax/mmax if mmax>0 else math.inf if xmax>0 else math.nan
-        flank=max(end-start,.15);ol=int(np.searchsorted(rt,start-flank,'left'));orr=int(np.searchsorted(rt,end+flank,'right'))
-        flanks=np.r_[traces[minus_target][ol:left],traces[minus_target][right:orr]]
+        flank=max(identity_end-identity_start,.15);ol=int(np.searchsorted(rt,identity_start-flank,'left'));orr=int(np.searchsorted(rt,identity_end+flank,'right'))
+        flanks=np.r_[traces[minus_target][ol:identity_left],traces[minus_target][identity_right:orr]]
         baseline=float(np.median(flanks)) if len(flanks) else 0.
         noise=max(1.,1.4826*float(np.median(abs(flanks-baseline)))) if len(flanks) else 1.
         above=minus>baseline+sigma*noise;longest=current=0

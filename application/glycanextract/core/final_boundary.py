@@ -120,12 +120,13 @@ def apply(mzml_path,candidates,ppm,extraction_mode,output_dir,spacing_mz=.0015,s
     from pathlib import Path
     directory=Path(output_dir);directory.mkdir(parents=True,exist_ok=True)
     eligible=[];rts=[]
-    by_group=defaultdict(list)
+    from .glycan_ms1_evidence import PEAK_SUPPORT_REASONS
     original_intervals=defaultdict(list)
+    by_code=defaultdict(list)
     # The same compound can have another independent peak at another charge.
     for c in candidates:
-        by_group[c.code].append(float(c.rt))
-        original_intervals[(c.code,c.charge)].append((float(c.rt),float(c.peak_start_rt),float(c.peak_end_rt)))
+        by_code[c.code].append(c)
+        original_intervals[(c.code,c.charge)].append((float(c.rt),float(c.peak_start_rt),float(c.peak_end_rt), c.ms1_admission_reason))
     for index,c in enumerate(candidates):
         if c.volume<=0 or c.peak_area<=0 or c.glycan_quant_role=='charge_member' or c.near_mass_exclude_ions!='[]':continue
         try:details=json.loads(c._quant_ion_details)
@@ -160,14 +161,20 @@ def apply(mzml_path,candidates,ppm,extraction_mode,output_dir,spacing_mz=.0015,s
         c=state['feature'];t=np.asarray(state['t'],float)
         if len(t)<7:reject(state,'short_trace',scan_count=len(t));continue
         mono=np.asarray(state['values'][0],float)
-        neighbors=[x for x in by_group[c.code] if abs(x-float(c.rt))>0.045 and t[0]<x<t[-1]]
+        resolved = c.ms1_admission_reason not in PEAK_SUPPORT_REASONS
+        # A peak with sparse isotope evidence cannot move the boundaries of
+        # a neighbor that already had consecutive measured support.
+        peers = [other for other in by_code[c.code]
+                 if not resolved or other.ms1_admission_reason not in PEAK_SUPPORT_REASONS]
+        peer_rts = [float(other.rt) for other in peers]
+        neighbors=[x for x in peer_rts if abs(x-float(c.rt))>0.045 and t[0]<x<t[-1]]
         bound=_boundary(t,mono,float(c.rt),float(c.peak_start_rt),float(c.peak_end_rt),neighbors)
         if bound is None:
             # A correctly placed high valley still needs an endpoint-anchored
             # baseline; otherwise the GUI draws a vertical drop to zero.
             l=int(np.argmin(abs(t-float(c.peak_start_rt))))
             r=int(np.argmin(abs(t-float(c.peak_end_rt))))
-            other_features=[o for o in candidates if o.code==c.code and abs(o.rt-c.rt)>.045 and t[l]<o.rt<t[r]]
+            other_features=[o for o in peers if abs(o.rt-c.rt)>.045 and t[l]<o.rt<t[r]]
             overlapping=[dict(rt=float(o.rt),charge=int(o.charge),feature_code=str(o.code)) for o in other_features]
             if not (l<int(np.argmin(abs(t-float(c.rt))))<r):
                 reject(state,'uncertain_original_bounds',other_apices=overlapping,detail='apex_outside');continue
@@ -176,7 +183,7 @@ def apply(mzml_path,candidates,ppm,extraction_mode,output_dir,spacing_mz=.0015,s
                 if same:
                     # Retry only a formerly rejected feature, using the actual
                     # shared-charge M signal. Existing accepted peaks are untouched.
-                    same_neighbors=[float(o.rt) for o in candidates if o.code==c.code and int(o.charge)==int(c.charge)
+                    same_neighbors=[float(o.rt) for o in peers if int(o.charge)==int(c.charge)
                                     and abs(o.rt-c.rt)>.045 and t[0]<o.rt<t[-1]]
                     rescue=_boundary(t,mono,float(c.rt),float(c.peak_start_rt),float(c.peak_end_rt),same_neighbors)
                     if rescue is not None and not any(t[rescue[0]]<o.rt<t[rescue[1]] for o in same):
@@ -205,7 +212,8 @@ def apply(mzml_path,candidates,ppm,extraction_mode,output_dir,spacing_mz=.0015,s
                     # the original bounds and apply the already-validated model.
         else:l,r=bound
         if any(abs(other_rt-float(c.rt))>.045 and float(t[l])<other_end-1e-9 and other_start<float(t[r])-1e-9
-               for other_rt,other_start,other_end in original_intervals[(c.code,c.charge)]):
+               for other_rt,other_start,other_end,other_reason in original_intervals[(c.code,c.charge)]
+               if not resolved or other_reason not in PEAK_SUPPORT_REASONS):
             reject(state,'overlap_with_original_neighbor');continue
         sm=gaussian_filter1d(mono,1.0)
         low=sm[sm<=np.quantile(sm,.25)]
@@ -242,9 +250,9 @@ def apply(mzml_path,candidates,ppm,extraction_mode,output_dir,spacing_mz=.0015,s
         old=(float(c.peak_start_rt),float(c.peak_end_rt),float(c.peak_area),float(c.volume))
         c.peak_start_rt=float(t[l]);c.peak_end_rt=float(t[r]);c.peak_area=new_area;c.volume=new_volume
         intervals=original_intervals[(c.code,c.charge)]
-        for pos,(other_rt,old_s,old_e) in enumerate(intervals):
+        for pos,(other_rt,old_s,old_e,reason) in enumerate(intervals):
             if abs(other_rt-float(c.rt))<1e-10 and abs(old_s-old[0])<1e-10 and abs(old_e-old[1])<1e-10:
-                intervals[pos]=(other_rt,c.peak_start_rt,c.peak_end_rt);break
+                intervals[pos]=(other_rt,c.peak_start_rt,c.peak_end_rt,reason);break
         accepted.append(dict(index=state['index'],code=c.code,charge=c.charge,rt=c.rt,
                              boundary_changed=bool(bound is not None),
                              start_scan_index=l,end_scan_index=r,
