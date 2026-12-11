@@ -4,7 +4,7 @@
 
 GlycoRNA-MF is a Windows desktop application for finding and quantifying glycans, nucleosides and glyco-nucleoside candidates in LC–MS/MS data. It combines MS1 isotope patterns and chromatographic peaks with MS2 fragment evidence from DDA or DIA acquisitions.
 
-[Download for Windows x64](https://github.com/GlycoAxeXie/GlycoRNA-MF/releases/download/v2026.12.08/GlycoRNA-MF-Windows-x64-2026.12.08.zip) · [Release notes and checksum](https://github.com/GlycoAxeXie/GlycoRNA-MF/releases/tag/v2026.12.08)
+[Download for Windows x64](https://github.com/GlycoAxeXie/GlycoRNA-MF/releases/download/v2026.12.11/GlycoRNA-MF-Windows-x64-2026.12.11.zip) · [Release notes and checksum](https://github.com/GlycoAxeXie/GlycoRNA-MF/releases/tag/v2026.12.11)
 
 ## Analysis modes
 
