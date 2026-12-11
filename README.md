@@ -21,7 +21,7 @@ GlycoRNA-MF is a Windows desktop application for finding and quantifying glycans
 ## Quick start
 
 1. Extract the entire Windows ZIP and open `GlycoRNA-MF.exe`. Keep `application` and `runtime` beside the executable.
-2. Open one or more `.mzML` files. Select the analysis mode, DDA or DIA acquisition, and the appropriate library. For glyco-nucleosides, import the [696-entry library](Glyco-nucleoside_CombinedLibrary_plus_acp3U-GlcNAc.csv) or fill in the [five-column template](Glyco-nucleoside_Input_Template.csv).
+2. Open one or more `.mzML` files. Select the analysis mode, DDA or DIA acquisition, and the appropriate library. For glyco-nucleosides, import the [included library](Glyco-nucleoside_CombinedLibrary_plus_acp3U-GlcNAc.csv) or fill in the [custom library](Glyco-nucleoside_Input_Template.csv).
 3. Run the analysis, inspect the chromatograms and spectra, then export the results and abundance tables. For batch runs, `Batch_Status.csv` records the outcome for each input file.
 
 ## Source and libraries
